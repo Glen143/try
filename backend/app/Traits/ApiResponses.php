@@ -2,39 +2,26 @@
 
 namespace App\Traits;
 
-use Illuminate\Http\JsonResponse;
-
+//php artisan make:trait Traits/ApiResponses
 trait ApiResponses
 {
-    /**
-     * Build a success response.
-     *
-     * @param mixed $data
-     * @param string $message
-     * @param int $statusCode
-     * @return \Illuminate\Http\JsonResponse
-     */
-    protected function success($data, string $message = 'OK', int $statusCode = 200): JsonResponse
-    {
+    protected function ok($message, $data = []) {
+        return $this->success($message, $data, 200);
+    }
+
+    protected function success($message, $data = [], $statusCode = 200) {
         return response()->json([
             'data' => $data,
             'message' => $message,
-            'status' => $statusCode,
-        ]);
+            'status' => $statusCode
+        ], $statusCode);
     }
 
-    /**
-     * Build an error response.
-     *
-     * @param string|null $message
-     * @param int $statusCode
-     * @return \Illuminate\Http\JsonResponse
-     */
-    protected function error(string $message = 'An error occurred', int $statusCode = 422): JsonResponse
-    {
+    protected function error($message, $statusCode = 600) {
         return response()->json([
-            'message' => $message,
-            'status' => $statusCode,
+            'error' => $message,
+            'status' => $statusCode
         ], $statusCode);
     }
 }
+    

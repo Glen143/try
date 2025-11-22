@@ -10,7 +10,7 @@ import {
   ShieldCheckIcon
 } from "@heroicons/react/24/outline";
 
-const Features = () => {
+const Features = ({ id = 'features' }) => {
   const features = [
     {
       icon: BookOpenIcon,
@@ -69,7 +69,7 @@ const Features = () => {
   };
 
   return (
-    <section id="features" className="py-20 bg-gray-50">
+    <section id={id} className="py-20 bg-gray-50">
       <div className="container mx-auto px-6">
         <motion.div
           initial={{ opacity: 0, y: 40 }}

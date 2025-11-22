@@ -17,6 +17,14 @@ class StudentController extends Controller
         $user = $request->user();
         $requirements = Requirement::where('is_active', true)->get();
         $documents = $user->documents()->with('requirement')->get();
+        // attach file_url for convenience (Storage::url)
+        foreach ($documents as $doc) {
+            try {
+                $doc->file_url = Storage::url($doc->file_path);
+            } catch (\Exception $e) {
+                $doc->file_url = null;
+            }
+        }
         $notifications = Notification::where('user_id', $user->id)
                                     ->orWhereNull('user_id') // General announcements
                                     ->orderBy('created_at', 'desc')
@@ -34,7 +42,8 @@ class StudentController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'requirement_id' => 'required|exists:requirements,id',
-            'document' => 'required|file|mimes:pdf,doc,docx,jpg,jpeg,png|max:5000', // Max 5MB
+            // Allow up to 10MB to match frontend messaging
+            'document' => 'required|file|mimes:pdf,doc,docx,jpg,jpeg,png|max:10240', // Max 10MB
         ]);
 
         if ($validator->fails()) {
@@ -63,8 +72,9 @@ class StudentController extends Controller
                 'status' => 'pending', // Reset status on re-upload
                 'uploaded_at' => now(),
             ]);
+            $doc = $existingDocument->fresh();
         } else {
-            Document::create([
+            $doc = Document::create([
                 'user_id' => $user->id,
                 'requirement_id' => $requirementId,
                 'file_path' => $filePath,
@@ -74,6 +84,6 @@ class StudentController extends Controller
             ]);
         }
 
-        return response()->json(['message' => 'Document uploaded successfully', 'file_path' => Storage::url($filePath)]);
+        return response()->json(['message' => 'Document uploaded successfully', 'document' => $doc, 'file_path' => Storage::url($filePath)], 201);
     }
 }

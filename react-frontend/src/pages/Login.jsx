@@ -1,7 +1,9 @@
+
 import React, { useState } from 'react';
-import { motion } from 'framer-motion'; // Import motion from framer-motion
+import { motion } from 'framer-motion';
 import { AcademicCapIcon, ArrowLeftIcon, CheckCircleIcon } from '@heroicons/react/24/outline';
-import { getCsrfToken, login } from '../api/axios';
+import { login, getMe } from '../api/Auth';
+import { getCsrfToken } from '../api/axios';
 import { useNavigate } from 'react-router-dom';
 
 export default function Login(){
@@ -11,29 +13,58 @@ export default function Login(){
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
 
-  async function handleSubmit(e){
+  async function handleSubmit(e) {
     e.preventDefault();
     setIsLoading(true);
     setMsg('');
     setSuccess(false);
     try {
-      await getCsrfToken();
-      // Wait a tick to ensure cookies are set
-      await new Promise(res => setTimeout(res, 100));
-        const res = await login(form); // Pass the whole form object as JSON
-        console.log('Login response:', res); // Debugging log
-        // After login, fetch the current user using the session cookie
-        const meRes = await getCurrentUser();
-        const role = meRes.data?.user?.role?.toLowerCase();
-        setSuccess(true);
-        setMsg('Login successful! Redirecting...');
-        setTimeout(() => {
-          navigate(role === 'admin' ? '/admin' : '/student');
-        }, 1500);
+      // Try login flow (login -> get current user)
+      const doLoginFlow = async () => {
+        await login(form.email, form.password);
+        // small delay to allow cookies to be set in some environments
+        await new Promise(res => setTimeout(res, 150));
+        return await getMe();
+      };
+
+      const meRes = await doLoginFlow();
+      const role = meRes.data?.user?.role?.toLowerCase();
+      setSuccess(true);
+      setMsg('Login successful! Preparing your dashboard...');
+      // Navigate to loading page and pass the destination route
+      setTimeout(() => {
+        navigate('/loading', { state: { to: role === 'admin' ? '/admin' : '/student' } });
+      }, 600);
     } catch (err) {
-      console.error('Login error:', err); // Debugging log
+      console.error('Login error:', err);
+      if (err.code === 'NO_CSRF') {
+        setMsg('No CSRF cookie received from the server. Make sure the frontend origin is allowed in backend CORS and SANCTUM_STATEFUL_DOMAINS.');
+        setSuccess(false);
+        return;
+      }
       if (err.response?.status === 419) {
-        setMsg('Session expired or CSRF token mismatch. Please refresh the page and try again.');
+        // Attempt to refresh CSRF cookie and retry once
+        setMsg('Session expired or CSRF token mismatch. Refreshing and retrying...');
+        try {
+          await getCsrfToken();
+          await new Promise(res => setTimeout(res, 150));
+          const retryMe = await (async () => {
+            await login(form.email, form.password);
+            await new Promise(res => setTimeout(res, 150));
+            return await getMe();
+          })();
+          const role = retryMe.data?.user?.role?.toLowerCase();
+          setSuccess(true);
+          setMsg('Login successful! Preparing your dashboard...');
+          setTimeout(() => {
+            navigate('/loading', { state: { to: role === 'admin' ? '/admin' : '/student' } });
+          }, 600);
+          return;
+        } catch (retryErr) {
+          console.error('Retry login error:', retryErr);
+          setMsg('Session still invalid. Please refresh the page and try again.');
+          setSuccess(false);
+        }
       } else if (err.response?.status === 500) {
         setMsg('Server error. Please try again later or contact support.');
       } else if (err.message === 'Network Error') {
@@ -77,7 +108,8 @@ export default function Login(){
                   placeholder="Enter your email"
                   value={form.email}
                   onChange={e => setForm({...form, email: e.target.value})}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all disabled:opacity-50"
+                  disabled={isLoading}
                   id="email"
                   required
                 />
@@ -91,7 +123,8 @@ export default function Login(){
                   placeholder="Enter your password"
                   value={form.password}
                   onChange={e => setForm({...form, password: e.target.value})}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all disabled:opacity-50"
+                  disabled={isLoading}
                   id="password"
                   required
                 />

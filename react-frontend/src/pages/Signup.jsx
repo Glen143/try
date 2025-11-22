@@ -20,8 +20,8 @@ export default function Signup(){
     password: '',
     password_confirmation: '',
     phone: '',
-    address: '',
-    student_id: ''
+    school: '',
+    // removed address and student_id per request
   });
   const [msg, setMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -34,7 +34,7 @@ export default function Signup(){
     
     try{
       await getCsrfToken();
-      const res = await api.post('/register', form, {
+      const res = await api.post('/api/v1/register', form, {
         headers: {
           'Content-Type': 'application/json',
         },
@@ -48,8 +48,8 @@ export default function Signup(){
           password: '',
           password_confirmation: '',
           phone: '',
-          address: '',
-          student_id: ''
+          school: '',
+          // reset remaining fields
         });
       }
     }catch(err){ 
@@ -137,23 +137,23 @@ export default function Signup(){
                 </div>
               </div>
 
-              {/* Student ID */}
+              {/* School */}
               <div className="space-y-2">
                 <label className="flex text-sm font-medium text-gray-700 mb-2 items-center gap-2">
-                  <IdentificationIcon className="h-4 w-4 text-blue-600" />
-                  Student ID
+                  <AcademicCapIcon className="h-4 w-4 text-blue-600" />
+                  School / Institution
                 </label>
                 <div className="relative">
-                  <input 
+                  <input
                     type="text"
-                    placeholder="Your student ID"
-                    value={form.student_id}
-                    onChange={e => setForm({...form, student_id: e.target.value})}
-                    className="w-full px-4 py-3 pl-10 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-300 bg-white/50 backdrop-blur-sm"
+                    placeholder="Enter your school or institution"
+                    value={form.school}
+                    onChange={e => setForm({...form, school: e.target.value})}
                     required
+                    className="w-full px-4 py-3 pl-10 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-300 bg-white/50 backdrop-blur-sm"
                     disabled={isLoading}
                   />
-                  <IdentificationIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
+                  <AcademicCapIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
                 </div>
               </div>
             </motion.div>
@@ -199,25 +199,7 @@ export default function Signup(){
                 </div>
               </div>
 
-              {/* Address */}
-              <div className="space-y-2">
-                <label className="flex text-sm font-medium text-gray-700 mb-2 items-center gap-2">
-                  <MapPinIcon className="h-4 w-4 text-blue-600" />
-                  Address
-                </label>
-                <div className="relative">
-                  <input 
-                    type="text"
-                    placeholder="Your complete address"
-                    value={form.address}
-                    onChange={e => setForm({...form, address: e.target.value})}
-                    className="w-full px-4 py-3 pl-10 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all duration-300 bg-white/50 backdrop-blur-sm"
-                    required
-                    disabled={isLoading}
-                  />
-                  <MapPinIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                </div>
-              </div>
+              {/* Address removed per request */}
             </motion.div>
 
             <motion.div variants={fadeInUp} className="grid md:grid-cols-2 gap-6">

@@ -13,4 +13,9 @@ Route::get('/sanctum/csrf-cookie', [CsrfCookieController::class, 'show']);
 Route::get('/{any}', function () {
     return view('app');
 })->where('any', '^(?!api\/.*|login).*$');
+
+// Add a dummy login route for SPA compatibility
+Route::get('/login', function () {
+    return redirect('/');
+})->name('login');
 ?>

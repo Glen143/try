@@ -1,24 +1,44 @@
-import axios from 'axios';
+import api, { getCsrfToken } from './axios';
 
-// Create a single instance for all API calls
-const api = axios.create({
-  baseURL: 'http://localhost:8000/api/v1', // Laravel's v1 API prefix
-  withCredentials: true, // allow cookies for auth
-});
+// Login function for SPA cookie auth
 
-// Get CSRF token before login/register
-export async function getCsrfToken() {
-  await axios.get('http://localhost:8000/sanctum/csrf-cookie', { withCredentials: true });
-}
 
-// Login function
-export async function login(email, password) {
-  return await api.post('/login', { email, password });
-}
+export const login = async (email, password) => {
+  const { xsrf: csrfCookie } = await getCsrfToken();
+  await new Promise(res => setTimeout(res, 100));
+  if (!csrfCookie) {
+    const err = new Error('No CSRF cookie received from server');
+    err.code = 'NO_CSRF';
+    throw err;
+  }
+    // Ensure CSRF header is explicitly set from cookie (some environments don't auto-add it)
+    const getCookie = (name) => {
+      const match = document.cookie.match(new RegExp('(^|; )' + name + '=([^;]*)'));
+      return match ? decodeURIComponent(match[2]) : null;
+    };
+    const xsrf = getCookie('XSRF-TOKEN');
+    if (xsrf) api.defaults.headers.common['X-XSRF-TOKEN'] = xsrf;
 
-// Signup function (example)
-export async function signup(userData) {
-  return await api.post('/register', userData);
-}
+  await getCsrfToken();  
+    return api.post('/api/v1/login', { email, password });
+};
 
-export default api;
+
+
+export const register = async (data) => {
+  await getCsrfToken();
+  await new Promise(res => setTimeout(res, 100));
+  return api.post('/api/v1/register', data);
+};
+
+
+
+export const logout = async () => {
+  return api.post('/api/v1/logout');
+};
+
+
+
+export const getMe = async () => {
+  return api.get('/api/v1/me');
+};

@@ -8,7 +8,7 @@ import {
   CheckBadgeIcon
 } from "@heroicons/react/24/outline";
 
-const Process = () => {
+const Process = ({ id = 'process' }) => {
   const steps = [
     { 
       step: "01", 
@@ -37,7 +37,7 @@ const Process = () => {
   ];
 
   return (
-    <section className="py-20 bg-white">
+    <section id={id} className="py-20 bg-white">
       <div className="container mx-auto px-6">
         <motion.div
           initial={{ opacity: 0, y: 40 }}

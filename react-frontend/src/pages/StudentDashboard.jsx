@@ -18,7 +18,9 @@ import {
   CloudArrowUpIcon,
   ArrowRightOnRectangleIcon // Added logout icon
 } from '@heroicons/react/24/outline';
-import api from '../api/axios';
+import api, { getCsrfToken } from '../api/axios';
+import StudentSidebar from '../components/student/StudentSidebar';
+import TopProgress from '../components/TopProgress';
 
 export default function StudentDashboard() {
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -27,97 +29,91 @@ export default function StudentDashboard() {
   const [requirements, setRequirements] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [lastRefreshed, setLastRefreshed] = useState(Date.now());
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false); // Added logout state
+  const [logoutLoading, setLogoutLoading] = useState(false);
+  const [topLoading, setTopLoading] = useState(false);
 
   useEffect(() => {
     loadDashboardData();
   }, []);
 
+  async function handleNavClick(tabId) {
+    setTopLoading(true);
+    setActiveTab(tabId);
+    // Wait for dashboard data to load so the progress bar only finishes
+    // after the UI has the required data. Do not block rendering of sidebar.
+    try {
+      await loadDashboardData();
+    } catch (e) {
+      // ignore errors here, loadDashboardData handles redirection
+    } finally {
+      // small delay to make the progress completion feel smooth
+      setTimeout(() => setTopLoading(false), 250);
+    }
+  }
+
+  // Global polling for dashboard updates (every 10 seconds)
+  useEffect(() => {
+    const pollId = setInterval(() => {
+      loadDashboardData();
+    }, 10000);
+    return () => clearInterval(pollId);
+  }, []);
+
   const loadDashboardData = async () => {
     try {
-      // Simulated data - replace with actual API calls
-      const mockStats = {
-        submitted_requirements: 1,
-        approved_requirements: 1,
-        pending_requirements: 0,
-        unread_messages: 1
-      };
+      // Ensure CSRF cookie/session are available (sanctum)
+      try { await getCsrfToken(); } catch (e) { /* ignore, API may still return 401 which we handle */ }
 
-      const mockProfile = {
-        name: "Maria Santos",
-        email: "maria.santos@student.edu",
-        student_id: "2023-00123",
-        phone: "+63 912 345 6789",
-        address: "Bansud, Oriental Mindoro",
-        is_approved: true
-      };
+      const res = await api.get('/api/v1/student/dashboard');
+      const data = res.data || {};
 
-      // Only COE and COG requirements
-      const mockRequirements = [
-        {
-          id: 1,
-          name: "Certificate of Enrollment (COE)",
-          description: "Current semester enrollment certificate from registrar",
-          is_required: true,
-          submitted_requirements: [
-            {
-              id: 1,
-              status: "approved",
-              submitted_at: "2024-01-15",
-              admin_notes: "Document verified and approved"
-            }
-          ]
-        },
-        {
-          id: 2,
-          name: "Certificate of Grades (COG)",
-          description: "Official transcript of grades from previous semester",
-          is_required: true,
-          submitted_requirements: []
-        }
-      ];
+      // Map backend response structure to local state
+      setProfile(data.user || {});
+      // Requirements from backend, attach submitted document info
+      const reqs = (data.requirements || []).map(r => {
+        const submitted = (data.documents || []).find(d => d.requirement_id === r.id) || null;
+        return {
+          id: r.id,
+          name: r.name,
+          description: r.description,
+          is_required: r.is_required,
+          submitted_requirements: submitted ? [{
+            id: submitted.id,
+            status: submitted.status,
+            submitted_at: submitted.uploaded_at || submitted.created_at || submitted.updated_at,
+            admin_notes: submitted.admin_notes || null
+          }] : []
+        };
+      });
 
-      const mockAnnouncements = [
-        {
-          id: 1,
-          title: "COE & COG Submission Deadline",
-          content: "Deadline for submitting Certificate of Enrollment and Certificate of Grades is February 15, 2024.",
-          deadline: "2024-02-15",
-          created_at: "2024-01-10"
-        },
-        {
-          id: 2,
-          title: "Scholarship Renewal",
-          content: "Submit your COE and COG to renew your scholarship for next semester.",
-          deadline: null,
-          created_at: "2024-01-08"
-        }
-      ];
+      setRequirements(reqs);
+      setAnnouncements(data.notifications || []);
 
-      const mockMessages = [
-        {
-          id: 1,
-          from_user: { name: "Scholarship Office" },
-          message: "Your COE has been approved. Please submit your COG to complete your application.",
-          is_read: false,
-          created_at: "2024-01-16"
-        }
-      ];
+      // Stats: compute basic numbers
+      const submitted_requirements = (data.documents || []).length;
+      const approved_requirements = (data.documents || []).filter(d => d.status === 'approved').length;
+      const pending_requirements = (data.documents || []).filter(d => d.status === 'pending').length;
+      const unread_messages = (data.notifications || []).filter(n => !n.read_at && (n.user_id === data.user?.id || n.user_id === null)).length;
 
-      setStats(mockStats);
-      setProfile(mockProfile);
-      setRequirements(mockRequirements);
-      setAnnouncements(mockAnnouncements);
-      setMessages(mockMessages);
+      setStats({ submitted_requirements, approved_requirements, pending_requirements, unread_messages });
+      setLastRefreshed(Date.now());
 
     } catch (error) {
       console.error('Error loading dashboard data:', error);
+      // If unauthenticated, redirect to login
+      const status = error.response?.status;
+      if (status === 401 || status === 419) {
+        window.location.href = '/login';
+      }
     }
   };
 
   // Logout function
   const handleLogout = async () => {
+    setLogoutLoading(true);
     try {
       await api.post('/logout');
     } catch (error) {
@@ -125,6 +121,7 @@ export default function StudentDashboard() {
     } finally {
       // Clear any remaining local data and redirect
       localStorage.removeItem('userRole');
+      setLogoutLoading(false);
       // Redirect to login page
       window.location.href = '/login';
     }
@@ -134,38 +131,26 @@ export default function StudentDashboard() {
     if (!file) return;
     
     try {
+      // Ensure CSRF cookie is present
+      await getCsrfToken();
+
       const formData = new FormData();
       formData.append('requirement_id', requirementId);
-      formData.append('file', file);
+      formData.append('document', file);
 
-      // Simulate API call - replace with actual API
-      console.log('Uploading file for requirement:', requirementId, file.name);
-      
-      // Update local state to reflect upload
-      setRequirements(prev => prev.map(req => {
-        if (req.id === requirementId) {
-          return {
-            ...req,
-            submitted_requirements: [{
-              id: Date.now(),
-              status: "pending",
-              submitted_at: new Date().toISOString(),
-              admin_notes: null
-            }]
-          };
-        }
-        return req;
-      }));
+      const res = await api.post('/api/v1/student/documents/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
 
-      // Update stats
-      setStats(prev => ({
-        ...prev,
-        submitted_requirements: prev.submitted_requirements + 1,
-        pending_requirements: prev.pending_requirements + 1
-      }));
+      // On success, reload dashboard data to reflect new submission
+      await loadDashboardData();
+      // brief feedback to user
+      try { window.alert('Document uploaded successfully.'); } catch (e) { /* ignore */ }
+      return res.data;
 
     } catch (error) {
       console.error('Error uploading file:', error);
+      try { window.alert('Failed to upload document. Please try again.'); } catch (e) { /* ignore */ }
     }
   };
 
@@ -199,34 +184,8 @@ export default function StudentDashboard() {
           </div>
         </div>
 
-        {/* Navigation */}
-        <nav className="p-4 space-y-2">
-          {[
-            { id: 'dashboard', name: 'Dashboard', icon: ChartBarIcon },
-            { id: 'requirements', name: 'COE & COG', icon: DocumentTextIcon },
-            { id: 'announcements', name: 'Announcements', icon: BellIcon },
-            { id: 'messages', name: 'Messages', icon: InboxIcon },
-            { id: 'profile', name: 'Profile', icon: UserCircleIcon },
-          ].map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-all duration-200 ${
-                activeTab === item.id
-                  ? 'bg-gradient-to-r from-blue-50 to-purple-50 text-blue-600 border border-blue-200'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`}
-            >
-              <item.icon className="h-5 w-5" />
-              <span className="font-medium">{item.name}</span>
-              {item.id === 'messages' && stats.unread_messages > 0 && (
-                <span className="ml-auto bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center">
-                  {stats.unread_messages}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
+        {/* Navigation (moved to component) */}
+        <StudentSidebar activeTab={activeTab} setActiveTab={setActiveTab} stats={stats} onNavClick={handleNavClick} />
 
         {/* User Profile Card and Logout Button */}
         <div className="absolute bottom-0 left-0 right-0 p-6 border-t border-gray-200 space-y-4">
@@ -256,6 +215,7 @@ export default function StudentDashboard() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
+        <TopProgress loading={topLoading} />
         {/* Header */}
         <header className="bg-white/80 backdrop-blur-md shadow-sm border-b border-gray-200">
           <div className="flex items-center justify-between p-4">
@@ -267,9 +227,9 @@ export default function StudentDashboard() {
                 <ChartBarIcon className="h-5 w-5 text-gray-600" />
               </button>
               <h1 className="text-2xl font-bold text-gray-900 capitalize">
-                {activeTab === 'dashboard' ? 'Student Dashboard' : 
-                 activeTab === 'requirements' ? 'COE & COG Submission' : activeTab}
-              </h1>
+                  {activeTab === 'dashboard' ? 'Student Dashboard' : 
+                   activeTab === 'requirements' ? 'Requirements' : activeTab === 'monitor' ? 'Application Status' : activeTab}
+                </h1>
             </div>
 
             <div className="flex items-center space-x-4">
@@ -287,7 +247,7 @@ export default function StudentDashboard() {
               <div className="flex items-center space-x-3">
                 <div className="text-right hidden sm:block">
                   <p className="text-sm font-medium text-gray-900">{profile.name}</p>
-                  <p className="text-xs text-gray-500">Student ID: {profile.student_id}</p>
+                  <p className="text-xs text-gray-500">School: {profile.school}</p>
                 </div>
                 <div className="relative group">
                   <div className="w-8 h-8 bg-gradient-to-r from-blue-600 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold text-sm cursor-pointer">
@@ -301,7 +261,7 @@ export default function StudentDashboard() {
                       <p className="text-xs text-gray-500 truncate">{profile.email}</p>
                     </div>
                     <button
-                      onClick={() => setActiveTab('profile')}
+                      onClick={() => handleNavClick('profile')}
                       className="w-full flex items-center space-x-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
                     >
                       <UserCircleIcon className="h-4 w-4" />
@@ -339,10 +299,12 @@ export default function StudentDashboard() {
           {activeTab === 'announcements' && (
             <AnnouncementsTab announcements={announcements} />
           )}
-          {activeTab === 'messages' && (
-            <MessagesTab 
-              messages={messages} 
-              onMarkAsRead={markMessageAsRead} 
+          {activeTab === 'monitor' && (
+            <MonitorTab 
+              requirements={requirements} 
+              stats={stats} 
+              onRefresh={loadDashboardData}
+              lastRefreshed={lastRefreshed}
             />
           )}
           {activeTab === 'profile' && (
@@ -370,16 +332,19 @@ export default function StudentDashboard() {
               
               <div className="flex justify-center space-x-4">
                 <button
+                  disabled={logoutLoading}
                   onClick={() => setShowLogoutConfirm(false)}
-                  className="px-6 py-3 text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors font-medium"
+                  className="px-6 py-3 text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors font-medium disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
+                  disabled={logoutLoading}
                   onClick={handleLogout}
-                  className="px-6 py-3 bg-gradient-to-r from-red-600 to-orange-600 text-white rounded-xl shadow-lg hover:shadow-xl transition-all font-medium"
+                  className="px-6 py-3 bg-gradient-to-r from-red-600 to-orange-600 text-white rounded-xl shadow-lg hover:shadow-xl transition-all font-medium disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  Yes, Logout
+                  {logoutLoading ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : null}
+                  <span>{logoutLoading ? 'Signing Out...' : 'Yes, Logout'}</span>
                 </button>
               </div>
             </div>
@@ -398,6 +363,21 @@ function DashboardTab({ stats, announcements, requirements }) {
 
   const totalRequirements = requirements.length;
 
+  const statsCards = [
+    {
+      label: 'Requirements',
+      value: `${completedRequirements}/${totalRequirements}`,
+      icon: DocumentTextIcon,
+      color: 'blue'
+    },
+    { 
+      label: 'Application', 
+      value: 'In Progress', 
+      icon: ClockIcon, 
+      color: 'yellow'
+    }
+  ];
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -409,19 +389,9 @@ function DashboardTab({ stats, announcements, requirements }) {
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-2xl font-bold mb-2">Welcome back! 👋</h2>
-            <p className="text-blue-100">Submit your COE and COG to complete your scholarship application.</p>
+            <p className="text-blue-100">Submit your requirements to complete your scholarship application.</p>
           </div>
-          <div className="mt-4 lg:mt-0">
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => window.location.hash = 'requirements'}
-              className="bg-white text-blue-600 px-6 py-3 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all flex items-center space-x-2"
-            >
-              <span>Submit Documents</span>
-              <ArrowRightIcon className="h-4 w-4" />
-            </motion.button>
-          </div>
+          <div className="mt-4 lg:mt-0" />
         </div>
       </div>
 
@@ -449,48 +419,30 @@ function DashboardTab({ stats, announcements, requirements }) {
         </div>
       </div>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {[
-          { 
-            label: 'COE Status', 
-            value: 'Approved', 
-            icon: CheckCircleIcon, 
-            color: 'green',
-            requirement: 'coe'
-          },
-          { 
-            label: 'COG Status', 
-            value: 'Not Submitted', 
-            icon: DocumentTextIcon, 
-            color: 'gray',
-            requirement: 'cog'
-          },
-          { 
-            label: 'Application', 
-            value: 'In Progress', 
-            icon: ClockIcon, 
-            color: 'yellow'
-          }
-        ].map((stat, index) => (
+      {/* Stats Grid (larger cards for Requirements & Application) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
+        {statsCards.map((stat, index) => (
           <motion.div
             key={index}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: index * 0.1 }}
             whileHover={{ y: -5 }}
-            className="bg-white rounded-2xl p-6 shadow-lg border border-gray-100 hover:shadow-xl transition-all"
+            className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 hover:shadow-md transition-all min-h-[180px]"
           >
-            <div className="flex items-center justify-between mb-4">
-              <div className={`w-12 h-12 bg-${stat.color}-100 rounded-xl flex items-center justify-center`}>
-                <stat.icon className={`h-6 w-6 text-${stat.color}-600`} />
+            <div className="flex items-center justify-between h-full">
+              <div className="flex items-center space-x-4">
+                <div className={`w-14 h-14 bg-${stat.color}-100 rounded-xl flex items-center justify-center flex-shrink-0`}>
+                  <stat.icon className={`h-7 w-7 text-${stat.color}-600`} />
+                </div>
+                <div>
+                  <div className="text-lg font-semibold text-gray-900">{stat.label}</div>
+                  <div className="text-sm text-gray-500">Status</div>
+                </div>
               </div>
-              <span className={`text-xs font-medium text-${stat.color}-600 bg-${stat.color}-50 px-2 py-1 rounded-full`}>
-                {stat.value}
-              </span>
+
+              <div className="text-3xl font-extrabold text-gray-900">{stat.value}</div>
             </div>
-            <div className="text-lg font-bold text-gray-900 mb-1">{stat.label}</div>
-            <div className="text-sm text-gray-600">Status: {stat.value}</div>
           </motion.div>
         ))}
       </div>
@@ -535,29 +487,36 @@ function DashboardTab({ stats, announcements, requirements }) {
             <ArrowRightIcon className="h-5 w-5 text-gray-400" />
           </div>
           <div className="space-y-3">
-            <motion.button
+              <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
-              onClick={() => window.location.hash = 'requirements'}
-              className="w-full flex items-center justify-between p-4 bg-blue-50 border border-blue-200 rounded-xl hover:bg-blue-100 transition-colors"
+              onClick={() => { handleNavClick('requirements'); window.location.hash = 'requirements'; }}
+              className="w-full flex items-center justify-between p-5 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-2xl hover:shadow-2xl transition-all"
             >
-              <div className="flex items-center space-x-3">
-                <CloudArrowUpIcon className="h-5 w-5 text-blue-600" />
-                <span className="font-medium text-blue-700">Upload COE/COG</span>
+              <div className="flex items-center space-x-4">
+                <CloudArrowUpIcon className="h-6 w-6 text-white" />
+                <div className="text-left">
+                  <div className="font-semibold">Upload Requirements</div>
+                  <div className="text-xs opacity-80">Submit your documents (PDF, JPG, PNG)</div>
+                </div>
               </div>
-              <ArrowRightIcon className="h-4 w-4 text-blue-600" />
+              <ArrowRightIcon className="h-5 w-5 text-white" />
             </motion.button>
             
             <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
-              className="w-full flex items-center justify-between p-4 bg-green-50 border border-green-200 rounded-xl hover:bg-green-100 transition-colors"
+              onClick={() => { handleNavClick('requirements'); window.location.hash = 'requirements'; }}
+              className="w-full flex items-center justify-between p-5 bg-white border border-gray-200 rounded-2xl hover:shadow-md transition-all"
             >
-              <div className="flex items-center space-x-3">
-                <DocumentTextIcon className="h-5 w-5 text-green-600" />
-                <span className="font-medium text-green-700">View Requirements</span>
+              <div className="flex items-center space-x-4">
+                <DocumentTextIcon className="h-6 w-6 text-green-600" />
+                <div className="text-left">
+                  <div className="font-semibold text-gray-900">View Requirements</div>
+                  <div className="text-xs text-gray-500">See what you still need to submit</div>
+                </div>
               </div>
-              <ArrowRightIcon className="h-4 w-4 text-green-600" />
+              <ArrowRightIcon className="h-5 w-5 text-gray-400" />
             </motion.button>
           </div>
         </motion.div>
@@ -568,6 +527,34 @@ function DashboardTab({ stats, announcements, requirements }) {
 
 // Requirements Tab Component - Simplified for COE and COG only
 function RequirementsTab({ requirements, onFileUpload }) {
+  const fileInputsRef = React.useRef({});
+  const [showUploadModal, setShowUploadModal] = React.useState(false);
+  const [modalReqId, setModalReqId] = React.useState(null);
+  const [modalFile, setModalFile] = React.useState(null);
+  const [isUploading, setIsUploading] = React.useState(false);
+
+  const handleModalSubmit = async (e) => {
+    e?.preventDefault?.();
+    // If no requirement selected (we removed the selector), default to the first requirement
+    let reqId = modalReqId;
+    if (!reqId) reqId = requirements?.[0]?.id || null;
+    if (!reqId || !modalFile) return;
+    setIsUploading(true);
+    try {
+      await onFileUpload(reqId, modalFile);
+      setModalFile(null);
+      setShowUploadModal(false);
+    } catch (err) {
+      console.error('Modal upload error:', err);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const modalReqName = React.useMemo(() => {
+    const r = (requirements || []).find(r => r.id === modalReqId) || requirements?.[0] || null;
+    return r ? r.name : 'Requirement';
+  }, [modalReqId, requirements]);
   const getStatusColor = (status) => {
     switch (status) {
       case 'approved': return 'text-green-600 bg-green-50 border-green-200';
@@ -594,97 +581,128 @@ function RequirementsTab({ requirements, onFileUpload }) {
     >
       <div className="text-center">
         <h2 className="text-3xl font-bold text-gray-900">Submit Your Documents</h2>
-        <p className="text-gray-600 mt-2">Upload your Certificate of Enrollment (COE) and Certificate of Grades (COG)</p>
+        <p className="text-gray-600 mt-2">Upload your requirements (COE, COG, or other required documents)</p>
       </div>
 
-      <div className="grid gap-6 max-w-4xl mx-auto">
-        {requirements.map((req, index) => {
-          const submittedReq = req.submitted_requirements?.[0];
-          const StatusIcon = getStatusIcon(submittedReq?.status);
-          const isCOE = req.name.includes('COE');
-          
-          return (
-            <motion.div
-              key={req.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 }}
-              whileHover={{ y: -2 }}
-              className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 hover:shadow-xl transition-all"
+      {/* Submissions table (larger) */}
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-8 w-full mx-auto">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-xl font-semibold text-gray-900">Your Submissions</h3>
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => { setModalReqId(requirements?.[0]?.id || null); setShowUploadModal(true); }}
+              className="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm hover:shadow-md"
             >
-              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between mb-6">
-                <div className="flex-1">
-                  <div className="flex items-start space-x-4">
-                    <div className={`w-12 h-12 ${isCOE ? 'bg-blue-100' : 'bg-purple-100'} rounded-xl flex items-center justify-center flex-shrink-0`}>
-                      <DocumentTextIcon className={`h-6 w-6 ${isCOE ? 'text-blue-600' : 'text-purple-600'}`} />
-                    </div>
-                    <div className="flex-1">
-                      <h3 className="text-xl font-semibold text-gray-900">{req.name}</h3>
-                      <p className="text-gray-600 mt-1">{req.description}</p>
-                      {submittedReq?.admin_notes && (
-                        <p className="text-sm text-gray-500 mt-2">
-                          <strong>Admin Notes:</strong> {submittedReq.admin_notes}
-                        </p>
+              Upload Requirement
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full table-auto border-collapse text-base">
+            <thead>
+              <tr className="text-left text-sm text-gray-600 border-b border-gray-200">
+                <th className="py-3 px-4">Requirement</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Submitted At</th>
+                <th className="py-3 px-4">File</th>
+                <th className="py-3 px-4">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(requirements || []).map((req) => {
+                const sub = req.submitted_requirements?.[0] || null;
+                return (
+                  <tr key={req.id} className="border-b border-gray-100 hover:bg-gray-50">
+                    <td className="py-4 px-4 align-top">
+                      <div className="font-medium text-gray-900 text-lg">{req.name}</div>
+                      <div className="text-sm text-gray-500">{req.description}</div>
+                    </td>
+                    <td className="py-4 px-4 align-top">
+                      {sub ? (
+                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${sub.status === 'approved' ? 'bg-green-50 text-green-700' : sub.status === 'pending' ? 'bg-yellow-50 text-yellow-700' : 'bg-red-50 text-red-700'}`}>
+                          {sub.status}
+                        </span>
+                      ) : (
+                        <span className="text-sm text-gray-500">Not submitted</span>
                       )}
-                    </div>
-                  </div>
-                </div>
-                
-                {submittedReq && (
-                  <div className="mt-4 lg:mt-0 lg:ml-4">
-                    <span className={`inline-flex items-center space-x-2 px-4 py-2 rounded-full border ${getStatusColor(submittedReq.status)}`}>
-                      <StatusIcon className="h-4 w-4" />
-                      <span className="font-medium capitalize">{submittedReq.status}</span>
-                    </span>
-                    {submittedReq.submitted_at && (
-                      <p className="text-xs text-gray-500 mt-2 text-center">
-                        Submitted: {new Date(submittedReq.submitted_at).toLocaleDateString()}
-                      </p>
-                    )}
-                  </div>
-                )}
+                    </td>
+                    <td className="py-4 px-4 align-top text-sm text-gray-600">{sub?.submitted_at ? new Date(sub.submitted_at).toLocaleString() : '-'}</td>
+                    <td className="py-4 px-4 align-top text-sm text-gray-600">{sub?.file_name || sub?.file_path || '-'}</td>
+                    <td className="py-4 px-4 align-top">
+                      <div className="flex items-center space-x-3">
+                        <input
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png"
+                          className="hidden"
+                          ref={el => { fileInputsRef.current[req.id] = el }}
+                          onChange={(e) => { const f = e.target.files?.[0]; if (f) onFileUpload(req.id, f); }}
+                        />
+                        <button
+                          onClick={() => { const el = fileInputsRef.current[req.id]; if (el) el.click(); }}
+                          className="px-3 py-2 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg text-sm hover:shadow-md"
+                        >
+                          {sub ? 'Replace / Submit' : 'Submit Requirement'}
+                        </button>
+                        {sub && sub.file_path && (
+                          <a href={sub.file_path} target="_blank" rel="noreferrer" className="text-sm text-blue-600 underline">View</a>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Upload Modal */}
+      {showUploadModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black opacity-40" onClick={() => setShowUploadModal(false)} />
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-lg z-50"
+          >
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Upload Requirement</h3>
+            <form onSubmit={handleModalSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Uploading For</label>
+                <select
+                  value={modalReqId || ''}
+                  onChange={(e) => setModalReqId(e.target.value ? Number(e.target.value) : null)}
+                  className="mt-1 w-full rounded-md border p-3 bg-white"
+                >
+                  <option value="">Select requirement</option>
+                  {(requirements || []).map(r => (
+                    <option key={r.id} value={r.id}>{r.name}</option>
+                  ))}
+                </select>
               </div>
 
-              <div className="border-t border-gray-200 pt-6">
-                <label className="block text-sm font-medium text-gray-700 mb-3">
-                  Upload {req.name}
-                </label>
-                <div className="flex flex-col sm:flex-row sm:items-center space-y-3 sm:space-y-0 sm:space-x-4">
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    onChange={(e) => onFileUpload(req.id, e.target.files[0])}
-                    className="flex-1 text-sm text-gray-500 file:mr-4 file:py-3 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 transition-colors"
-                  />
-                  {submittedReq ? (
-                    <motion.button
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => document.querySelector(`input[type="file"]`).click()}
-                      className="px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:border-blue-500 hover:text-blue-600 transition-colors text-sm font-medium"
-                    >
-                      Replace File
-                    </motion.button>
-                  ) : (
-                    <motion.button
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => document.querySelector(`input[type="file"]`).click()}
-                      className="px-4 py-3 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg hover:shadow-lg transition-all text-sm font-medium flex items-center space-x-2"
-                    >
-                      <CloudArrowUpIcon className="h-4 w-4" />
-                      <span>Upload Now</span>
-                    </motion.button>
-                  )}
-                </div>
-                <p className="text-xs text-gray-500 mt-2">
-                  Accepted formats: PDF, JPG, PNG (Max: 10MB)
-                </p>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Choose File</label>
+                <input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png"
+                  onChange={(e) => setModalFile(e.target.files?.[0] || null)}
+                  className="w-full"
+                  required
+                />
               </div>
-            </motion.div>
-          );
-        })}
-      </div>
+
+              <div className="flex justify-end space-x-3">
+                <button type="button" onClick={() => setShowUploadModal(false)} className="px-4 py-2 bg-gray-100 rounded-lg">Cancel</button>
+                <button type="submit" disabled={isUploading || !modalReqId || !modalFile} className="px-4 py-2 bg-blue-600 text-white rounded-lg">
+                  {isUploading ? 'Uploading...' : 'Upload'}
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
 
       {/* Submission Guidelines */}
       <motion.div
@@ -759,70 +777,6 @@ function AnnouncementsTab({ announcements }) {
   );
 }
 
-// Messages Tab Component
-function MessagesTab({ messages, onMarkAsRead }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="space-y-6"
-    >
-      <div>
-        <h2 className="text-2xl font-bold text-gray-900">Messages</h2>
-        <p className="text-gray-600 mt-1">Communications from scholarship administrators</p>
-      </div>
-
-      <div className="grid gap-4 max-w-4xl mx-auto">
-        {messages.map((message, index) => (
-          <motion.div
-            key={message.id}
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: index * 0.1 }}
-            whileHover={{ x: 4 }}
-            className={`bg-white rounded-2xl shadow-lg border p-6 transition-all ${
-              !message.is_read ? 'border-blue-200 bg-blue-50' : 'border-gray-200'
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 bg-gradient-to-r from-blue-600 to-purple-600 rounded-full flex items-center justify-center text-white font-semibold text-sm">
-                  {message.from_user.name.charAt(0)}
-                </div>
-                <div>
-                  <h4 className="font-semibold text-gray-900">{message.from_user.name}</h4>
-                  <p className="text-sm text-gray-500">
-                    {new Date(message.created_at).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center space-x-2">
-                {!message.is_read && (
-                  <span className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full">New</span>
-                )}
-              </div>
-            </div>
-            
-            <p className="text-gray-700 mb-4">{message.message}</p>
-            
-            {!message.is_read && (
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => onMarkAsRead(message.id)}
-                className="text-blue-600 text-sm font-medium hover:text-blue-700 transition-colors flex items-center space-x-1"
-              >
-                <CheckCircleIcon className="h-4 w-4" />
-                <span>Mark as read</span>
-              </motion.button>
-            )}
-          </motion.div>
-        ))}
-      </div>
-    </motion.div>
-  );
-}
-
 // Profile Tab Component
 function ProfileTab({ profile, onUpdate }) {
   const [isEditing, setIsEditing] = useState(false);
@@ -867,7 +821,7 @@ function ProfileTab({ profile, onUpdate }) {
             {[
               { label: 'Full Name', value: profile.name },
               { label: 'Email Address', value: profile.email },
-              { label: 'Student ID', value: profile.student_id },
+              { label: 'School', value: profile.school },
               { label: 'Phone Number', value: profile.phone },
               { label: 'Address', value: profile.address },
               { label: 'Account Status', value: profile.is_approved ? 'Approved' : 'Pending Approval' }
@@ -885,7 +839,7 @@ function ProfileTab({ profile, onUpdate }) {
             {[
               { name: 'name', label: 'Full Name', type: 'text' },
               { name: 'email', label: 'Email Address', type: 'email' },
-              { name: 'student_id', label: 'Student ID', type: 'text', disabled: true },
+              { name: 'school', label: 'School', type: 'text' },
               { name: 'phone', label: 'Phone Number', type: 'tel' },
               { name: 'address', label: 'Address', type: 'text' },
             ].map((field) => (
@@ -915,6 +869,72 @@ function ProfileTab({ profile, onUpdate }) {
             </div>
           </form>
         )}
+      </div>
+    </motion.div>
+  );
+}
+
+// Monitor Tab Component - shows real-time application status and polls for updates
+function MonitorTab({ requirements = [], stats = {}, onRefresh, lastRefreshed }) {
+
+  const computeOverallStatus = () => {
+    if (!requirements || requirements.length === 0) return { label: 'Not Started', color: 'gray' };
+    const approved = requirements.filter(r => r.submitted_requirements?.[0]?.status === 'approved').length;
+    const pending = requirements.filter(r => r.submitted_requirements?.[0]?.status === 'pending').length;
+    const rejected = requirements.filter(r => r.submitted_requirements?.[0]?.status === 'rejected').length;
+
+    if (approved === requirements.length) return { label: 'Approved', color: 'green' };
+    if (rejected > 0) return { label: 'Action Required', color: 'red' };
+    if (pending > 0 || approved > 0) return { label: 'In Review', color: 'yellow' };
+    return { label: 'Not Started', color: 'gray' };
+  };
+
+  const overall = computeOverallStatus();
+
+  const statusBadge = (label, color) => {
+    const bg = color === 'green' ? 'bg-green-50 text-green-700' : color === 'red' ? 'bg-red-50 text-red-700' : color === 'yellow' ? 'bg-yellow-50 text-yellow-700' : 'bg-gray-50 text-gray-700';
+    return <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${bg}`}>{label}</span>;
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex items-center justify-between">
+        <div>
+          <h3 className="text-xl font-semibold text-gray-900">Monitor Your Application</h3>
+          <p className="text-sm text-gray-600 mt-1">Real-time updates on your requirements and application status.</p>
+        </div>
+        <div className="text-right">
+          <div className="mb-2">Overall Status</div>
+          <div className="flex items-center gap-3">
+                {statusBadge(overall.label, overall.color)}
+                <div className="text-xs text-gray-500">Last checked: {new Date(lastRefreshed).toLocaleTimeString()}</div>
+              </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-lg border border-gray-100 p-6">
+        <h4 className="text-lg font-semibold mb-4">Requirement Status</h4>
+        <div className="space-y-3">
+          {requirements.map((r) => {
+            const sub = r.submitted_requirements?.[0] || null;
+            const status = sub?.status || 'not_submitted';
+            const label = status === 'approved' ? 'Approved' : status === 'pending' ? 'Pending' : status === 'rejected' ? 'Rejected' : 'Not submitted';
+            const color = status === 'approved' ? 'green' : status === 'pending' ? 'yellow' : status === 'rejected' ? 'red' : 'gray';
+            return (
+              <div key={r.id} className="flex items-center justify-between p-4 rounded-lg border border-gray-100">
+                <div>
+                  <div className="font-medium text-gray-900">{r.name}</div>
+                  <div className="text-sm text-gray-500">{r.description}</div>
+                  {sub?.admin_notes && <div className="text-xs text-gray-500 mt-1">Admin Notes: {sub.admin_notes}</div>}
+                </div>
+                <div className="text-right">
+                  <div className="mb-2">{statusBadge(label, color)}</div>
+                  {sub?.submitted_at && <div className="text-xs text-gray-500">Submitted: {new Date(sub.submitted_at).toLocaleString()}</div>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </motion.div>
   );

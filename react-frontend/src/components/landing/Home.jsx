@@ -9,7 +9,7 @@ import {
   DocumentTextIcon 
 } from "@heroicons/react/24/outline";
 
-const Home = ({ onShowVideoModal, onTabChange }) => {
+const Home = ({ id = 'home', onApply, onTabChange }) => {
   const fadeInUp = {
     initial: { opacity: 0, y: 60 },
     animate: { opacity: 1, y: 0 },
@@ -25,7 +25,7 @@ const Home = ({ onShowVideoModal, onTabChange }) => {
   };
 
   return (
-    <section className="relative min-h-screen flex items-center justify-center pt-20">
+    <section id={id} className="relative min-h-screen flex items-center justify-center pt-20">
       {/* Background Elements */}
       <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-white to-purple-50"></div>
       <div className="absolute top-20 left-10 w-72 h-72 bg-blue-200 rounded-full mix-blend-multiply filter blur-xl opacity-70 animate-blob"></div>
@@ -33,6 +33,18 @@ const Home = ({ onShowVideoModal, onTabChange }) => {
       <div className="absolute bottom-20 left-1/2 w-72 h-72 bg-pink-200 rounded-full mix-blend-multiply filter blur-xl opacity-70 animate-blob animation-delay-4000"></div>
 
       <div className="container mx-auto px-6 py-20 grid lg:grid-cols-2 gap-16 items-center relative z-10">
+        {/* Embedded video in the Home page box */}
+        <div className="mb-8 lg:mb-0 flex justify-center">
+          <div className="w-full max-w-xl aspect-video rounded-2xl overflow-hidden shadow-lg border border-gray-200 bg-black">
+            <iframe
+              src="https://www.youtube.com/embed/IpayDeWxQOU?autoplay=1&mute=1&rel=0"
+              title="Bansud PESO Video"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              className="w-full h-80 object-cover rounded-xl shadow-md"
+            ></iframe>
+          </div>
+        </div>
         <motion.div
           variants={staggerContainer}
           initial="initial"
@@ -70,24 +82,15 @@ const Home = ({ onShowVideoModal, onTabChange }) => {
             variants={fadeInUp}
             className="flex flex-col sm:flex-row gap-4 mt-8"
           >
-            <motion.a
+            <motion.button
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
-              href="/signup"
+              type="button"
+              onClick={onApply}
               className="group px-8 py-4 bg-gradient-to-r from-blue-600 to-purple-600 text-white font-semibold rounded-xl shadow-2xl hover:shadow-3xl transition-all flex items-center gap-3"
             >
               Start Your Journey
               <ArrowRightIcon className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
-            </motion.a>
-
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={onShowVideoModal}
-              className="px-8 py-4 border-2 border-gray-300 text-gray-700 font-semibold rounded-xl hover:border-blue-500 hover:text-blue-600 transition-all flex items-center gap-3"
-            >
-              <PlayIcon className="h-5 w-5" />
-              Watch Demo
             </motion.button>
           </motion.div>
 
@@ -109,57 +112,6 @@ const Home = ({ onShowVideoModal, onTabChange }) => {
           </motion.div>
         </motion.div>
 
-        {/* Hero Image/Illustration */}
-        <motion.div
-          initial={{ opacity: 0, x: 100 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.8, delay: 0.2 }}
-          className="relative"
-        >
-          <div className="relative bg-gradient-to-br from-white to-blue-50 rounded-3xl p-8 shadow-2xl border border-blue-100">
-            {/* Floating Cards */}
-            <motion.div
-              animate={{ y: [0, -10, 0] }}
-              transition={{ duration: 4, repeat: Infinity }}
-              className="absolute -top-4 -left-4 bg-white p-4 rounded-2xl shadow-lg border"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
-                  <CheckBadgeIcon className="h-5 w-5 text-green-600" />
-                </div>
-                <div>
-                  <div className="font-semibold text-sm">Approved</div>
-                  <div className="text-xs text-gray-500">Scholarship</div>
-                </div>
-              </div>
-            </motion.div>
-
-            <motion.div
-              animate={{ y: [0, 10, 0] }}
-              transition={{ duration: 4, repeat: Infinity, delay: 2 }}
-              className="absolute -bottom-4 -right-4 bg-white p-4 rounded-2xl shadow-lg border"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                  <DocumentTextIcon className="h-5 w-5 text-blue-600" />
-                </div>
-                <div>
-                  <div className="font-semibold text-sm">Documents</div>
-                  <div className="text-xs text-gray-500">Uploaded</div>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* Main Illustration */}
-            <div className="bg-gradient-to-br from-blue-100 to-purple-100 rounded-2xl p-6">
-              <img
-                src="https://images.unsplash.com/photo-1523050854058-8df90110c9f1?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1000&q=80"
-                alt="Students celebrating graduation"
-                className="rounded-xl w-full h-80 object-cover shadow-md"
-              />
-            </div>
-          </div>
-        </motion.div>
       </div>
     </section>
   );

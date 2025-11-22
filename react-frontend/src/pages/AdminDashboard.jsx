@@ -17,6 +17,13 @@ import {
 } from '@heroicons/react/24/outline';
 import { BellIcon, ChartBarIcon, TrashIcon } from '@heroicons/react/24/outline'; // Redundant, but keeping for clarity if separated later
 import api from '../api/axios';
+import SidebarBrand from '../components/admin/SidebarBrand';
+import SidebarNav from '../components/admin/SidebarNav';
+import SidebarLogout from '../components/admin/SidebarLogout';
+import StudentProfileModal from '../components/admin/StudentProfileModal';
+import RequirementsTab from '../components/admin/RequirementsTab';
+import TopProgress from '../components/TopProgress';
+import ApplicationViewModal from '../components/admin/ApplicationViewModal';
 
 export default function AdminDashboard(){
   const [stats, setStats] = useState({
@@ -28,32 +35,51 @@ export default function AdminDashboard(){
   });
   const [announcements, setAnnouncements] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
+  const [applicants, setApplicants] = useState([]);
   const [showSendMessageModal, setShowSendMessageModal] = useState(false);
   const [messageForm, setMessageForm] = useState({ userId: '', title: '', message: '', type: 'general' });
   const [messageStatus, setMessageStatus] = useState('');
   const [expandedStudent, setExpandedStudent] = useState(null);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [topLoading, setTopLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [loading, setLoading] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [logoutLoading, setLogoutLoading] = useState(false);
   const [error, setError] = useState('');
+  const [showStudentModal, setShowStudentModal] = useState(false);
+  const [studentProfile, setStudentProfile] = useState(null);
+  const [showApplicationModal, setShowApplicationModal] = useState(false);
+  const [selectedApplication, setSelectedApplication] = useState(null);
 
   async function load(){
     setLoading(true);
     setError('');
     try {
-      const [statsRes, allStudentsRes, announcementsRes] = await Promise.all([
-        api.get('/admin/stats'),
-        api.get('/admin/students'),
-        api.get('/announcements'), // Fetch announcements
+      // Verify current user is authenticated and is admin
+      const meRes = await api.get('/api/v1/me').catch(err => {
+        // If unauthenticated, redirect to login
+        if (err.response && (err.response.status === 401 || err.response.status === 419)) {
+          window.location.href = '/login';
+        }
+        throw err;
+      });
+
+      // proceed to fetch admin data
+      const [statsRes, allStudentsRes, announcementsRes, applicantsRes] = await Promise.all([
+        api.get('/api/v1/admin/stats'),
+        api.get('/api/v1/admin/students'),
+        api.get('/api/v1/admin/announcements'), // Fetch announcements (admin namespace)
+        api.get('/api/v1/admin/applications'),
       ]);
-      
-      // Assuming your Laravel API returns data directly or in a 'data' property
-      setStats(statsRes.data);
-      setAnnouncements(announcementsRes.data);
-      setAllStudents(allStudentsRes.data);
+
+      // set data
+      setStats(statsRes.data || {});
+      setAnnouncements(Array.isArray(announcementsRes.data) ? announcementsRes.data : (announcementsRes.data?.data || []));
+      setAllStudents(Array.isArray(allStudentsRes.data) ? allStudentsRes.data : (allStudentsRes.data?.data || []));
+      setApplicants(Array.isArray(applicantsRes.data) ? applicantsRes.data : (applicantsRes.data?.data || []));
 
     } catch (error) {
       console.error('Error loading data:', error);
@@ -70,7 +96,9 @@ export default function AdminDashboard(){
   async function approve(id){
     try {
       setLoading(true);
-      const response = await api.post(`/admin/approve/${id}`);
+      // ensure CSRF cookie/header present before mutating request
+      await api.get('/sanctum/csrf-cookie');
+      const response = await api.post(`/api/v1/admin/approve/${id}`);
       
       if (response.data) {
         // Reload the data to get updated information
@@ -89,7 +117,8 @@ export default function AdminDashboard(){
   async function reject(id){
     try {
       setLoading(true);
-      const response = await api.delete(`/admin/reject/${id}`);
+      await api.get('/sanctum/csrf-cookie');
+      const response = await api.delete(`/api/v1/admin/reject/${id}`);
       
       if (response.data) {
         // Reload the data to get updated information
@@ -105,17 +134,66 @@ export default function AdminDashboard(){
     }
   }
 
+  // Delete a student (admin) - confirmation then call reject endpoint
+  async function deleteStudent(id) {
+    if (!window.confirm('Are you sure you want to permanently delete this student? This action cannot be undone.')) {
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.get('/sanctum/csrf-cookie');
+      await api.delete(`/api/v1/admin/reject/${id}`);
+      await load();
+    } catch (err) {
+      console.error('Error deleting student:', err);
+      setError('Failed to delete student. Please try again.');
+      await load();
+    }
+  }
+
+  // Approve/reject application records (admin)
+  async function approveApplication(id) {
+    try {
+      await api.patch(`/api/v1/admin/applications/${id}`, { status: 'accepted' });
+    } catch (e) { console.error(e); }
+    await load();
+  }
+
+  async function rejectApplication(id) {
+    try {
+      await api.patch(`/api/v1/admin/applications/${id}`, { status: 'rejected' });
+    } catch (e) { console.error(e); }
+    await load();
+  }
+
+  function openApplicationView(app) {
+    setSelectedApplication(app);
+    setShowApplicationModal(true);
+  }
+
+  function closeApplicationView() {
+    setSelectedApplication(null);
+    setShowApplicationModal(false);
+  }
+
   async function handleSendMessage(e) {
     e.preventDefault();
     setMessageStatus('');
     setError('');
     
     try {
-      const response = await api.post('/admin/notifications/send', messageForm);
-      
+      // Prepare payload
+      const payload = {
+        user_id: messageForm.target === 'student' ? messageForm.userId : null,
+        title: messageForm.title,
+        message: messageForm.message,
+        type: messageForm.type,
+        target: messageForm.target,
+      };
+      const response = await api.post('/api/v1/admin/notifications/send', payload);
       if (response.data) {
         setMessageStatus('Message sent successfully!');
-        setMessageForm({ userId: '', title: '', message: '', type: 'general' });
+        setMessageForm({ userId: '', title: '', message: '', type: 'general', target: 'students' });
         setTimeout(() => {
           setShowSendMessageModal(false);
           setMessageStatus('');
@@ -129,12 +207,20 @@ export default function AdminDashboard(){
     }
   }
 
+  // Open the send-message modal and optionally prefill fields
+  function openSendModal({ userId = '', title = '', message = '', type = 'general' } = {}) {
+    setMessageForm({ userId: userId ? String(userId) : '', title, message, type });
+    setMessageStatus('');
+    setError('');
+    setShowSendMessageModal(true);
+  }
+
   async function deleteAnnouncement(id) {
     if (!window.confirm('Are you sure you want to delete this announcement?')) {
       return;
     }
     try {
-      await api.delete(`/admin/announcements/${id}`);
+      await api.delete(`/api/v1/admin/announcements/${id}`);
       // Refresh announcements list
       setAnnouncements(announcements.filter(ann => ann.id !== id));
     } catch (err) {
@@ -146,11 +232,13 @@ export default function AdminDashboard(){
 
   // Logout function
   const handleLogout = async () => {
+    setLogoutLoading(true);
     try {
-      await api.post('/logout');
+      await api.post('/api/v1/logout');
     } catch (error) {
       console.error('Logout failed:', error);
     } finally {
+      setLogoutLoading(false);
       // Redirect to login page (session/cookie-based)
       window.location.href = '/login';
     }
@@ -174,66 +262,69 @@ export default function AdminDashboard(){
     load(); 
   }, []);
 
+  async function handleNavClick(tabId) {
+    // show top progress while switching tabs and wait for load() to finish
+    setTopLoading(true);
+    setActiveTab(tabId);
+    try {
+      // Wait for data reload so progress ends after content is ready
+      await load();
+    } catch (e) {
+      // load() handles errors and redirects; ignore here
+    } finally {
+      setTimeout(() => setTopLoading(false), 250);
+    }
+  }
+
+  // Load and open a student's full profile in a modal
+  async function openStudentProfile(id) {
+    if (!id) return;
+    setLoading(true);
+    setError('');
+    try {
+      // Ensure CSRF cookie is present (sanctum) before protected request
+      try { await api.get('/sanctum/csrf-cookie'); } catch (e) { /* ignore CSRF fetch errors */ }
+
+      const res = await api.get(`/api/v1/admin/students/${id}`);
+      // backend returns { student, documents_status, notifications }
+      setStudentProfile(res.data);
+      setShowStudentModal(true);
+    } catch (err) {
+      console.error('Error loading student profile:', err, err.response ? { status: err.response.status, data: err.response.data, headers: err.response.headers } : null);
+      const status = err.response?.status;
+      if (status === 401 || status === 419) {
+        setError('Authentication error: please log in again (401/419).');
+      } else if (status === 403) {
+        setError('Permission denied: you need admin access to view this profile (403).');
+      } else if (status === 404) {
+        setError('Profile not found (404).');
+      } else {
+        setError('Failed to load student profile. See console for details.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-blue-50 flex">
       <motion.div
         initial={{ x: -300 }}
         animate={{ x: isSidebarOpen ? 0 : -300 }}
-        className={`bg-white/80 backdrop-blur-md shadow-xl border-r border-gray-200 w-80 fixed lg:relative z-30 h-screen transition-all duration-300 ${
+        className={`bg-white/80 backdrop-blur-md shadow-xl border-r border-gray-200 w-64 md:w-72 lg:w-80 fixed lg:relative z-30 h-screen transition-all duration-300 flex flex-col ${
           isSidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Brand */}
-        <div className="p-6 border-b border-gray-200">
-          <div className="flex items-center space-x-3">
-            <div className="bg-gradient-to-r from-blue-600 to-purple-600 p-2 rounded-xl">
-              <AcademicCapIcon className="h-6 w-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-gray-900">eScholar<span className="text-blue-600">Admin</span></h1>
-              <p className="text-sm text-gray-600">Management Portal</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Navigation */}
-        <nav className="p-4 space-y-2">
-          {[
-            { id: 'dashboard', name: 'Dashboard', icon: ChartBarIcon },
-            { id: 'students', name: 'Students', icon: UsersIcon },
-            { id: 'announcements', name: 'Announcements', icon: BellIcon },
-          ].map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-all duration-200 ${
-                activeTab === item.id
-                  ? 'bg-gradient-to-r from-blue-50 to-purple-50 text-blue-600 border border-blue-200'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`}
-            >
-              <item.icon className="h-5 w-5" />
-              <span className="font-medium">{item.name}</span>
-            </button>
-          ))}
-        </nav>
-
-        {/* Logout Button in Sidebar */}
-        <div className="absolute bottom-0 left-0 right-0 p-6 border-t border-gray-200">
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={() => setShowLogoutConfirm(true)}
-            className="w-full flex items-center space-x-3 px-4 py-3 text-gray-600 hover:bg-red-50 hover:text-red-600 rounded-xl transition-all duration-200 border border-transparent hover:border-red-200"
-          >
-            <ArrowRightOnRectangleIcon className="h-5 w-5" />
-            <span className="font-medium">Logout</span>
-          </motion.button>
+        <SidebarBrand />
+        <SidebarNav activeTab={activeTab} setActiveTab={setActiveTab} onNavClick={handleNavClick} pendingCount={applicants.filter(a => a.status === 'pending').length} />
+        <div className="mt-auto">
+          <SidebarLogout onLogoutClick={() => setShowLogoutConfirm(true)} />
         </div>
       </motion.div>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
+        <TopProgress loading={topLoading} />
         {/* Header */} 
         <header className="bg-white/80 backdrop-blur-md shadow-sm border-b border-gray-200">
           <div className="flex items-center justify-between p-4">
@@ -268,10 +359,10 @@ export default function AdminDashboard(){
                   {[
                     { label: 'Total Students', value: stats.total_students || 0, icon: UsersIcon, gradient: 'from-blue-500 to-blue-600' },
                     { label: 'Approved Students', value: stats.approved_students || 0, icon: CheckCircleIcon, gradient: 'from-green-500 to-green-600' },
-                    { label: 'Pending Approval', value: stats.pending_students || 0, icon: ClockIcon, gradient: 'from-amber-500 to-amber-600' },
-                    { label: 'Total Documents', value: stats.total_documents || 0, icon: DocumentTextIcon, gradient: 'from-purple-500 to-purple-600' },
-                    { label: 'Pending Review', value: stats.pending_documents || 0, icon: ClockIcon, gradient: 'from-red-500 to-red-600' },
-                    { label: 'Send Notification', value: '', icon: EnvelopeIcon, gradient: 'from-indigo-500 to-indigo-600', action: () => setShowSendMessageModal(true), isButton: true },
+                    { label: 'Pending Requirements', value: stats.pending_documents || 0, icon: ClockIcon, gradient: 'from-amber-500 to-amber-600' },
+                    { label: 'Approved Requirements', value: stats.approved_documents || 0, icon: CheckCircleIcon, gradient: 'from-purple-500 to-purple-600' },
+                    { label: 'Pending Applicants', value: stats.pending_applicants || 0, icon: ClockIcon, gradient: 'from-red-500 to-red-600' },
+                    { label: 'Approved Applicants', value: stats.approved_applicants || 0, icon: CheckCircleIcon, gradient: 'from-indigo-500 to-indigo-600' },
                   ].map((stat, index) => (
                     <motion.div
                       key={index}
@@ -305,9 +396,7 @@ export default function AdminDashboard(){
                         <h2 className="text-xl font-bold text-gray-900">Pending Applications</h2>
                         <p className="text-gray-600 text-sm mt-1">Review and take action on applications</p>
                       </div>
-                      <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }} onClick={load} disabled={loading} className="p-2 rounded-full hover:bg-gray-200 transition-colors disabled:opacity-50">
-                        <ArrowPathIcon className={`h-5 w-5 text-gray-700 ${loading ? 'animate-spin' : ''}`} />
-                      </motion.button>
+                      {/* Refresh button removed per request */}
                       <div className="text-2xl font-bold text-amber-600 bg-amber-50 px-3 py-1 rounded-lg">{allStudents.filter(student => student.status === 'pending').length}</div>
                     </div>
                   </div>
@@ -326,7 +415,10 @@ export default function AdminDashboard(){
                                 <div>
                                   <h4 className="font-bold text-gray-900">{user.name || 'Unknown User'}</h4>
                                   <p className="text-gray-600 text-sm">{user.email || 'No email'}</p>
+                                  <p className="text-gray-600 text-sm">{user.school || '-'}</p>
                                   <p className="text-amber-600 text-sm font-medium flex items-center space-x-1 mt-1"><ClockIcon className="h-4 w-4" /><span>Applied {user.created_at ? new Date(user.created_at).toLocaleDateString() : 'Unknown date'}</span></p>
+
+                  
                                 </div>
                               </div>
                               <div className="flex space-x-2">
@@ -397,8 +489,12 @@ export default function AdminDashboard(){
                                       <div><p className="text-gray-600">Application Date</p><p className="font-medium">{student.created_at ? new Date(student.created_at).toLocaleDateString() : 'Unknown'}</p></div>
                                       <div><p className="text-gray-600">Last Updated</p><p className="font-medium">{student.updated_at ? new Date(student.updated_at).toLocaleDateString() : 'Unknown'}</p></div>
                                     </div>
+                                      <div className="mt-3 text-sm">
+                                        <p className="text-gray-600">School</p>
+                                        <p className="font-medium">{student.school || '-'}</p>
+                                      </div>
                                     <div className="mt-4 flex justify-end space-x-3">
-                                      <button onClick={() => { window.location.href = `/admin/students/${student.id}`; }} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium">View Full Profile</button>
+                                      <button onClick={() => openStudentProfile(student.id)} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium">View Full Profile</button>
                                     </div>
                                   </div>
                                 </motion.div>
@@ -412,6 +508,29 @@ export default function AdminDashboard(){
                 </motion.div>
               </div>
             </motion.div>
+          )}
+
+          {activeTab === 'students' && (
+            <StudentsTab
+              students={allStudents}
+              loading={loading}
+              openStudentProfile={openStudentProfile}
+              onDelete={deleteStudent}
+            />
+          )}
+
+          {activeTab === 'applicants' && (
+            <ApplicantsTab
+              applicants={applicants}
+              loading={loading}
+              onApprove={approveApplication}
+              onReject={rejectApplication}
+              onView={openApplicationView}
+            />
+          )}
+
+          {activeTab === 'requirements' && (
+            <RequirementsTab openStudentProfile={openStudentProfile} />
           )}
 
           {activeTab === 'announcements' && (
@@ -431,7 +550,9 @@ export default function AdminDashboard(){
 
         </main>
         {/* Logout Modal */}
-        <LogoutModal show={showLogoutConfirm} onHide={() => setShowLogoutConfirm(false)} onConfirm={handleLogout} />
+        <LogoutModal show={showLogoutConfirm} onHide={() => setShowLogoutConfirm(false)} onConfirm={handleLogout} isProcessing={logoutLoading} />
+        <StudentProfileModal show={showStudentModal} onHide={() => setShowStudentModal(false)} profile={studentProfile} onApprove={approve} onReject={reject} onRefresh={openStudentProfile} />
+        <ApplicationViewModal show={showApplicationModal} onClose={closeApplicationView} application={selectedApplication} onApprove={approveApplication} onReject={rejectApplication} />
       </div>
     </div>
   );
@@ -481,19 +602,11 @@ function AnnouncementsTab({ announcements, loading, deleteAnnouncement, setShowS
                   <label htmlFor="userId" className="block text-sm font-medium text-gray-700 mb-2">
                     Recipient
                   </label>
-                  <select
-                    id="userId"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
-                    value={messageForm.userId}
-                    onChange={(e) => setMessageForm({ ...messageForm, userId: e.target.value })}
-                  >
-                    <option value="">All Students (General Announcement)</option>
-                    {allStudents.map(student => (
-                      <option key={student.id} value={student.id}>
-                        {student.name} ({student.email})
-                      </option>
-                    ))}
-                  </select>
+                    <RecipientSelect
+                      allStudents={allStudents}
+                      value={messageForm.userId}
+                      onChange={(v) => setMessageForm({ ...messageForm, userId: v })}
+                    />
                 </div>
 
                 <div>
@@ -524,6 +637,23 @@ function AnnouncementsTab({ announcements, loading, deleteAnnouncement, setShowS
                     placeholder="Enter your message here..."
                     required
                   ></textarea>
+                </div>
+
+                <div>
+                  <label htmlFor="target" className="block text-sm font-medium text-gray-700 mb-2">
+                    Target Audience
+                  </label>
+                  <select
+                    id="target"
+                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                    value={messageForm.target || 'students'}
+                    onChange={e => setMessageForm({ ...messageForm, target: e.target.value })}
+                  >
+                    <option value="landing">Landing Page</option>
+                    <option value="students">All Students</option>
+                    <option value="student">Specific Student</option>
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">Choose where this announcement will appear.</p>
                 </div>
 
                 <div>
@@ -626,7 +756,74 @@ function AnnouncementsTab({ announcements, loading, deleteAnnouncement, setShowS
   );
 }
 
-function LogoutModal({ show, onHide, onConfirm }) {
+function RecipientSelect({ allStudents = [], value = '', onChange }) {
+  const [open, setOpen] = React.useState(false);
+  const [q, setQ] = React.useState('');
+  const ref = React.useRef(null);
+
+  // Only show approved students
+  const approvedStudents = React.useMemo(() => (allStudents || []).filter(s => s.status === 'approved'), [allStudents]);
+
+  const selectedLabel = React.useMemo(() => {
+    if (!value) return '';
+    const s = approvedStudents.find(x => String(x.id) === String(value));
+    return s ? `${s.name} (${s.email})` : '';
+  }, [approvedStudents, value]);
+
+  const filtered = React.useMemo(() => {
+    const list = approvedStudents;
+    if (!q) return list;
+    const qq = q.toLowerCase();
+    return list.filter(s => (s.name || '').toLowerCase().includes(qq) || (s.email || '').toLowerCase().includes(qq));
+  }, [approvedStudents, q]);
+
+  React.useEffect(() => {
+    function onDocClick(e) {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+    }
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  return (
+    <div ref={ref} className="relative">
+      <input
+        type="text"
+        placeholder="Search recipient or leave blank for All Students"
+        className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+        value={open ? q : (selectedLabel || '')}
+        onFocus={() => { setOpen(true); setQ(''); }}
+        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+      />
+
+      {open && (
+        <div className="absolute z-50 mt-1 w-full bg-white border border-gray-200 rounded-lg shadow-lg max-h-56 overflow-auto">
+          <button
+            type="button"
+            className="w-full text-left px-4 py-2 hover:bg-gray-50"
+            onClick={() => { onChange(''); setOpen(false); setQ(''); }}
+          >
+            <span className="text-sm font-medium">All Students (General Announcement)</span>
+          </button>
+          {filtered.map(s => (
+            <button
+              key={s.id}
+              type="button"
+              className="w-full text-left px-4 py-2 hover:bg-gray-50"
+              onClick={() => { onChange(String(s.id)); setOpen(false); setQ(''); }}
+            >
+              <div className="text-sm font-medium">{s.name}</div>
+              <div className="text-xs text-gray-500">{s.email}</div>
+            </button>
+          ))}
+          {filtered.length === 0 && <div className="px-4 py-3 text-sm text-gray-500">No matching students</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LogoutModal({ show, onHide, onConfirm, isProcessing = false }) {
   return (
     <AnimatePresence>
       {show && (
@@ -646,11 +843,12 @@ function LogoutModal({ show, onHide, onConfirm }) {
                 Are you sure you want to logout? Any unsaved changes will be lost.
               </p>
               <div className="flex justify-center space-x-4">
-                <button onClick={onHide} className="px-6 py-3 text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors font-medium">
+                <button disabled={isProcessing} onClick={onHide} className="px-6 py-3 text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors font-medium disabled:opacity-50">
                   Cancel
                 </button>
-                <button onClick={onConfirm} className="px-6 py-3 bg-gradient-to-r from-red-600 to-orange-600 text-white rounded-xl shadow-lg hover:shadow-xl transition-all font-medium">
-                  Yes, Logout
+                <button disabled={isProcessing} onClick={onConfirm} className="px-6 py-3 bg-gradient-to-r from-red-600 to-orange-600 text-white rounded-xl shadow-lg hover:shadow-xl transition-all font-medium disabled:opacity-50 flex items-center justify-center gap-2">
+                  {isProcessing ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : null}
+                  <span>{isProcessing ? 'Signing Out...' : 'Yes, Logout'}</span>
                 </button>
               </div>
             </div>
@@ -660,3 +858,216 @@ function LogoutModal({ show, onHide, onConfirm }) {
     </AnimatePresence>
   );
 }
+
+function StudentsTab({ students = [], loading, openStudentProfile, onDelete }) {
+  const [q, setQ] = React.useState('');
+
+  const approved = React.useMemo(() => {
+    return (students || []).filter(s => s.is_approved || s.status === 'approved');
+  }, [students]);
+
+  const filtered = React.useMemo(() => {
+    if (!q) return approved;
+    const ql = q.toLowerCase();
+    return approved.filter(s => (s.name || '').toLowerCase().includes(ql) || (s.email || '').toLowerCase().includes(ql));
+  }, [approved, q]);
+
+  return (
+    <div className="bg-white rounded-2xl shadow-lg p-6">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900">Approved Students</h2>
+          <p className="text-gray-600 text-sm mt-1">List of students whose accounts are approved.</p>
+        </div>
+        <div className="w-1/3">
+          <div className="relative">
+            <MagnifyingGlassIcon className="h-5 w-5 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search by name or email..."
+              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+            />
+          </div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="text-center py-12"><ArrowPathIcon className="h-16 w-16 text-gray-300 mx-auto mb-4 animate-spin" /><h3 className="text-lg font-medium text-gray-900 mb-2">Loading students...</h3></div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full table-auto border-collapse">
+            <thead>
+                    <tr className="text-left text-sm text-gray-600 border-b border-gray-200">
+                <th className="py-3 px-4">Name</th>
+                <th className="py-3 px-4">Email</th>
+                <th className="py-3 px-4">School</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Applied</th>
+                <th className="py-3 px-4">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.length === 0 ? (
+                <tr><td colSpan={6} className="py-8 text-center text-gray-500">No approved students found.</td></tr>
+              ) : (
+                filtered.map(student => (
+                  <tr key={student.id} className="border-b border-gray-100 hover:bg-gray-50">
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-gray-900">{student.name}</div>
+                    </td>
+                    <td className="py-3 px-4 text-sm text-gray-600">{student.email}</td>
+                    <td className="py-3 px-4 text-sm text-gray-600">{student.school || '-'}</td>
+                    <td className="py-3 px-4"><span className="px-3 py-1 rounded-full text-sm bg-green-100 text-green-800">Approved</span></td>
+                    <td className="py-3 px-4 text-sm text-gray-600">{student.created_at ? new Date(student.created_at).toLocaleDateString() : '-'}</td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center space-x-2">
+                        <button onClick={() => openStudentProfile && openStudentProfile(student.id)} className="px-3 py-1 bg-blue-600 text-white rounded-lg text-sm">View</button>
+                        <button onClick={() => onDelete && onDelete(student.id)} className="px-3 py-1 bg-red-600 text-white rounded-lg text-sm">Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ApplicantsTab({ applicants = [], loading, onApprove, onReject, onView }) {
+  const [showAllModal, setShowAllModal] = React.useState(false);
+  const [q, setQ] = React.useState('');
+  const [filterStatus, setFilterStatus] = React.useState('all');
+
+  const filteredApplicants = React.useMemo(() => {
+    const list = applicants || [];
+    const qq = (q || '').toLowerCase();
+    return list.filter(a => {
+      const matchesQ = !qq || (a.name || '').toLowerCase().includes(qq) || (a.email || '').toLowerCase().includes(qq) || (a.contact_number || '').toLowerCase().includes(qq);
+      const matchesStatus = filterStatus === 'all' ? true : (a.status === filterStatus);
+      return matchesQ && matchesStatus;
+    });
+  }, [applicants, q, filterStatus]);
+
+  const pendingApplicants = React.useMemo(() => {
+    return (applicants || []).filter(a => a.status === 'pending');
+  }, [applicants]);
+
+  return (
+    <div className="bg-white rounded-2xl shadow-lg p-6">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900">Applicants</h2>
+          <p className="text-gray-600 text-sm mt-1">Students who applied for scholarship - approve or reject applications</p>
+        </div>
+        <div className="flex items-center space-x-3">
+          <div className="text-2xl font-bold text-amber-600 bg-amber-50 px-3 py-1 rounded-lg">{pendingApplicants.length}</div>
+          <button onClick={() => setShowAllModal(true)} className="px-3 py-2 bg-blue-600 text-white rounded-lg text-sm">View Applicants</button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="text-center py-12"><ArrowPathIcon className="h-16 w-16 text-gray-300 mx-auto mb-4 animate-spin" /><h3 className="text-lg font-medium text-gray-900 mb-2">Loading applicants...</h3></div>
+      ) : applicants.length === 0 ? (
+        <div className="text-center py-12"><UsersIcon className="h-16 w-16 text-gray-300 mx-auto mb-4" /><h3 className="text-lg font-medium text-gray-900 mb-2">No applicants yet</h3><p className="text-gray-600">No one has applied through the landing page yet.</p></div>
+      ) : pendingApplicants.length === 0 ? (
+        <div className="text-center py-12"><UsersIcon className="h-16 w-16 text-gray-300 mx-auto mb-4" /><h3 className="text-lg font-medium text-gray-900 mb-2">No pending applicants</h3><p className="text-gray-600">There are no applicants waiting for review.</p></div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full table-auto border-collapse">
+            <thead>
+              <tr className="text-left text-sm text-gray-600 border-b border-gray-200">
+                <th className="py-3 px-4">Full Name</th>
+                <th className="py-3 px-4">Email</th>
+                <th className="py-3 px-4">Contact Number</th>
+                <th className="py-3 px-4">Application</th>
+                <th className="py-3 px-4">Applied</th>
+                <th className="py-3 px-4">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pendingApplicants.map(a => (
+                <tr key={a.id} className="border-b border-gray-100 hover:bg-gray-50">
+                  <td className="py-3 px-4">
+                    <div className="font-medium text-gray-900">{a.name}</div>
+                  </td>
+                  <td className="py-3 px-4 text-sm text-gray-600">{a.email}</td>
+                  <td className="py-3 px-4 text-sm text-gray-600">{a.contact_number || a.phone || '-'}</td>
+                  <td className="py-3 px-4 text-sm text-gray-600">{(a.application_text || a.application || a.reason || a.why || a.why_apply) ? String(a.application_text || a.application || a.reason || a.why || a.why_apply).slice(0,120) + (String(a.application_text || a.application || a.reason || a.why || a.why_apply).length > 120 ? '…' : '') : '-'}</td>
+                  <td className="py-3 px-4 text-sm text-gray-600">{a.created_at ? new Date(a.created_at).toLocaleDateString() : '-'}</td>
+                  <td className="py-3 px-4">
+                    <div className="flex items-center space-x-2">
+                      <button onClick={() => onView && onView(a)} className="px-3 py-1 bg-blue-600 text-white rounded-lg text-sm">View</button>
+                      <button onClick={() => onApprove && onApprove(a.id)} className="px-3 py-1 bg-green-600 text-white rounded-lg text-sm">Approve</button>
+                      <button onClick={() => onReject && onReject(a.id)} className="px-3 py-1 bg-red-600 text-white rounded-lg text-sm">Reject</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Modal: View / Search / Filter All Applicants (approved/rejected) */}
+      <AnimatePresence>
+        {showAllModal && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-semibold">All Applicants</h3>
+                <div className="flex items-center space-x-2">
+                  <input type="text" placeholder="Search name, email, or phone..." value={q} onChange={e => setQ(e.target.value)} className="px-3 py-2 border border-gray-200 rounded-lg" />
+                  <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="px-3 py-2 border border-gray-200 rounded-lg">
+                    <option value="all">All</option>
+                    <option value="pending">Pending</option>
+                    <option value="accepted">Approved</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                  <button onClick={() => { setQ(''); setFilterStatus('all'); }} className="px-3 py-2 bg-gray-100 rounded-lg">Reset</button>
+                  <button onClick={() => setShowAllModal(false)} className="px-3 py-2 bg-red-600 text-white rounded-lg">Close</button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full table-auto border-collapse">
+                  <thead>
+                    <tr className="text-left text-sm text-gray-600 border-b border-gray-200">
+                      <th className="py-3 px-4">Full Name</th>
+                      <th className="py-3 px-4">Email</th>
+                      <th className="py-3 px-4">Contact</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Applied</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredApplicants.map(a => (
+                      <tr key={a.id} className="border-b border-gray-100 hover:bg-gray-50">
+                        <td className="py-3 px-4 font-medium text-gray-900">{a.name}</td>
+                        <td className="py-3 px-4 text-sm text-gray-600">{a.email}</td>
+                        <td className="py-3 px-4 text-sm text-gray-600">{a.contact_number || '-'}</td>
+                        <td className="py-3 px-4 text-sm">
+                          <span className={`px-3 py-1 rounded-full text-sm font-medium ${a.status === 'accepted' ? 'bg-green-50 text-green-700' : a.status === 'rejected' ? 'bg-red-50 text-red-700' : 'bg-yellow-50 text-yellow-700'}`}>{a.status}</span>
+                        </td>
+                        <td className="py-3 px-4 text-sm text-gray-600">{a.created_at ? new Date(a.created_at).toLocaleDateString() : '-'}</td>
+                      </tr>
+                    ))}
+                    {filteredApplicants.length === 0 && (
+                      <tr><td colSpan={5} className="py-8 text-center text-gray-500">No applicants match your filters.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+

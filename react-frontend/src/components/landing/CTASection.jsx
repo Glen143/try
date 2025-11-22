@@ -3,7 +3,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRightIcon } from "@heroicons/react/24/outline";
 
-const CTASection = () => {
+const CTASection = ({ onApply }) => {
   return (
     <section className="py-20 bg-gradient-to-r from-blue-600 to-purple-600 relative overflow-hidden">
       <div className="absolute inset-0 bg-black/10"></div>
@@ -28,15 +28,16 @@ const CTASection = () => {
             whileInView={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2 }}
           >
-            <motion.a
+            <motion.button
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
-              href="/signup"
+              onClick={onApply}
+              type="button"
               className="px-8 py-4 bg-white text-blue-600 font-bold rounded-xl shadow-2xl hover:shadow-3xl transition-all flex items-center justify-center gap-3"
             >
               <span>Apply Now - It's Free</span>
               <ArrowRightIcon className="h-5 w-5" />
-            </motion.a>
+            </motion.button>
             <motion.a
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}

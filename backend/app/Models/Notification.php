@@ -16,6 +16,7 @@ class Notification extends Model
         'message',
         'is_read',
         'type',
+        'target',
     ];
 
     protected $casts = ['is_read' => 'boolean'];
@@ -23,5 +24,10 @@ class Notification extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function admin()
+    {
+        return $this->belongsTo(User::class, 'admin_id');
     }
 }

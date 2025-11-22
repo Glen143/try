@@ -1,85 +1,149 @@
 <?php
 
-namespace App\Http\Controllers\Api;
+namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\V1\LoginUserRequest;
+use App\Http\Requests\Api\V1\RegisterUserRequest;
 use App\Models\User;
+use App\Traits\ApiResponses;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Validator;
 
+//php artisan make:controller Api/V1/AuthController
 class AuthController extends Controller
 {
-
-    public function register(Request $request)
+    use ApiResponses;
+    public function login(LoginUserRequest $request)
     {
-        $validator = Validator::make($request->all(), [
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|unique:users,email',
-            'password' => 'required|confirmed|min:6',
-        ]);
+        $request->validated($request->all());
 
-        if ($validator->fails()) {
-            return response()->json(['errors' => $validator->errors()], 422);
+        if (!Auth::attempt($request->only('email', 'password'))) {
+            return $this->error('Invalid credentials', 401);
         }
 
-
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
-            'role' => 'student',
-            'is_approved' => false,
-        ]);
-
-
-        return response()->json(['message' => 'Registered, pending admin approval']);
-    }
-
-    public function login(Request $request)
-    {
-        $request->validate([
-            'email' => 'required|email',
-            'password' => 'required',
-        ]);
-
-        $credentials = $request->only('email', 'password');
         $user = User::where('email', $request->email)->first();
 
-        if (! $user) {
-            \Log::debug('Login failed: user not found', ['email' => $request->email]);
-            return response()->json(['message' => 'Invalid credentials'], 401);
-        }
-        if (! \Illuminate\Support\Facades\Hash::check($request->password, $user->password)) {
-            \Log::debug('Login failed: password mismatch', ['email' => $request->email]);
-            return response()->json(['message' => 'Invalid credentials'], 401);
-        }
-        if (!$user->is_approved) {
-            \Log::debug('Login failed: not approved', ['email' => $request->email]);
-            return response()->json(['message' => 'Account not yet approved'], 403);
-        }
-        if ($user->role !== 'admin') {
-            \Log::debug('Login failed: not admin role', ['email' => $request->email, 'role' => $user->role]);
-            return response()->json(['message' => 'Not an admin account'], 403);
-        }
-        if (\Illuminate\Support\Facades\Auth::attempt($credentials)) {
-            $request->session()->regenerate();
-            \Log::debug('Login success', ['email' => $request->email]);
-            return response()->json(['user' => $user], 200);
-        }
-        \Log::debug('Login failed: Auth::attempt failed', ['email' => $request->email]);
-        return response()->json(['message' => 'Login failed'], 401);
-    }
+        // Create session instead of token
+        $request->session()->regenerate();
 
+        $user = Auth::user();
+        
+        return $this->ok('Authenticated', [
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                //'role' => $user->role,
+                //'avatar' => $user->avatar_url,
+            ]
+        ]);
+    }
+        // $user = User::where('email', $request->email)->first();
+
+        // if (! $user || ! Hash::check($request->password, $user->password)) {
+        //     return response()->json(['message' => 'Invalid credentials'], 401);
+        // }
+
+        // $token = $user->createToken('api-token')->plainTextToken;
+
+        // return response()->json([
+        //     'token' => $token,
+        //     'user' => $user,
+        // ]);
+
+        // $credentials = $request->validate([
+        //     'email' => ['required', 'email'],
+        //     'password' => ['required'],
+        // ]);
+
+        // if (Auth::attempt($credentials)) {
+        //     $request->session()->regenerate();
+        //     return response()->json([
+        //         'message' => 'Authenticated',
+        //         'user' => Auth::user(),
+        //     ]);
+        // }
+
+        // return response()->json(['message' => 'Invalid credentials'], 401);
     
+    // $user = User::firstWhere('email', $request->email);
+
+    // $token = $user->createToken('auth_token')->plainTextToken;
+
+    // cookie()->queue('auth_token', $token, 60 * 24 * 30, '/', null, true, true);
+
+    // return $this->ok('Authenticated', ['user' => $user]);
+
+
     public function logout(Request $request)
     {
-        \Illuminate\Support\Facades\Auth::guard('web')->logout();
+        // If using tokens, delete the current token
+        //$request->user()->currentAccessToken()->delete();
 
+        // If using session/cookie auth via Sanctum
+        Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return response()->json(['message' => 'Logged out successfully']);
+        return $this->ok('Logged out successfully');
+    }
+
+    public function register(RegisterUserRequest $request)
+    {
+        $data = $request->validated();
+
+        $user = User::create([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'password' => Hash::make($data['password']),
+        ]);
+
+        return $this->ok(
+            'User registered successfully',
+        );
+    }
+
+
+
+    /**
+     * Display a listing of the resource.
+     */
+    public function index()
+    {
+        //
+    }
+
+    /**
+     * Store a newly created resource in storage.
+     */
+    public function store(Request $request)
+    {
+        //
+    }
+
+    /**
+     * Display the specified resource.
+     */
+    public function show(string $id)
+    {
+        //
+    }
+
+    /**
+     * Update the specified resource in storage.
+     */
+    public function update(Request $request, string $id)
+    {
+        //
+    }
+
+    /**
+     * Remove the specified resource from storage.
+     */
+    public function destroy(string $id)
+    {
+        //
     }
 }

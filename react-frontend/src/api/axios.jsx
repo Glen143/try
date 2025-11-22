@@ -1,54 +1,48 @@
-// Get current authenticated user
-export const getCurrentUser = async () => {
-  return api.get('/v1/me');
-};
 import axios from 'axios';
 
-// Create a single instance for all API calls
 const api = axios.create({
-  baseURL: 'http://localhost:8000/api',
-  withCredentials: true, // Ensures cookies are sent with requests
+  baseURL: 'http://localhost:8000',
+  headers: {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  },
+  withCredentials: true,
+  xsrfCookieName: 'XSRF-TOKEN',
+  xsrfHeaderName: 'X-XSRF-TOKEN',
 });
 
-// Add a request interceptor to include CSRF token in headers
-api.interceptors.request.use((config) => {
-  const csrfToken = document.cookie
-    .split('; ')
-    .find((row) => row.startsWith('XSRF-TOKEN='))
-    ?.split('=')[1];
-
-  if (csrfToken) {
-    config.headers['X-XSRF-TOKEN'] = decodeURIComponent(csrfToken);
+// Helper to get CSRF cookie and ensure it's set before login
+export const getCsrfToken = async () => {
+  await api.get('/sanctum/csrf-cookie');
+  // Wait a tick to ensure cookies are set (fixes race condition in some browsers)
+  await new Promise(res => setTimeout(res, 100));
+  // Diagnostic: return current csrf and session cookies (if available)
+  try {
+    const getCookie = (name) => {
+      const match = document.cookie.match(new RegExp('(^|; )' + name + '=([^;]*)'));
+      return match ? decodeURIComponent(match[2]) : null;
+    };
+    const xsrf = getCookie('XSRF-TOKEN');
+    const laravelSession = getCookie(document.cookie.includes('laravel_session') ? 'laravel_session' : '');
+    // eslint-disable-next-line no-console
+    console.debug('CSRF cookie after /sanctum/csrf-cookie', { xsrf, laravelSession });
+    return { xsrf, laravelSession };
+  } catch (e) {
+    return { xsrf: null, laravelSession: null };
   }
+};
 
+// Ensure X-XSRF-TOKEN is present on requests (fallback for strict environments)
+api.interceptors.request.use((config) => {
+  try {
+    const match = document.cookie.match(new RegExp('(^|; )XSRF-TOKEN=([^;]*)'));
+    if (match && !config.headers['X-XSRF-TOKEN']) {
+      config.headers['X-XSRF-TOKEN'] = decodeURIComponent(match[2]);
+    }
+  } catch (e) {
+    // ignore in non-browser envs
+  }
   return config;
 });
-
-// Get CSRF token before login/register
-export const getCsrfToken = async () => {
-  try {
-    await api.get('/sanctum/csrf-cookie'); // Fetch CSRF token
-    // Add a slight delay to ensure the token is fully set
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  } catch (error) {
-    console.error('Error fetching CSRF token:', error);
-  }
-};
-
-// Login function
-export const login = async (credentials) => {
-  try {
-    await getCsrfToken(); // Ensure CSRF token is fetched
-    // Send credentials as JSON
-    return await api.post('/v1/login', credentials, {
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-  } catch (error) {
-    console.error('Login error:', error);
-    throw error;
-  }
-};
 
 export default api;

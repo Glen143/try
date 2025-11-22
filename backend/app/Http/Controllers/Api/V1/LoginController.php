@@ -35,12 +35,34 @@ class LoginController extends Controller
             return response()->json(['message' => 'Account not yet approved'], 403);
         }
 
+        // Debug: log session before login
+        Log::debug('Session before login', [
+            'id' => $request->session()->getId(),
+            'data' => $request->session()->all(),
+        ]);
+
         Auth::login($user);
+
+        // Regenerate session id to prevent fixation
+        $request->session()->regenerate();
+
+        // Debug: log session after login
+        Log::debug('Session after login', [
+            'id' => $request->session()->getId(),
+            'data' => $request->session()->all(),
+        ]);
+
         Log::debug('Login successful', ['email' => $request->email]);
 
         return response()->json([
             'message' => 'Login successful',
-            'user' => $user,
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => $user->role,
+                'is_approved' => $user->is_approved,
+            ],
         ]);
     }
 }
